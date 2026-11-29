@@ -72,8 +72,9 @@ can call them without a new SDK. Requirements for that frontend:
   client-provided user id; the backend derives the owner from the session.
 - Upload the photo as `multipart/form-data` through the existing report endpoint, then
   call analysis separately. Do not send precise coordinates or a landmark to analysis.
-- When live mode is enabled, show the external-transfer consent **before** the call; the
-  server re-checks it and returns 400 without it. Always offer the no-AI path.
+- When live mode is enabled, show the external-transfer consent **before** the call and
+  state that the resized image is not pixel-redacted (faces/plates may be visible).
+  The server re-checks consent and returns 400 without it. Always offer the no-AI path.
 - Preserve the provenance labels (`실제 AI 분석`, `시뮬레이션 · 모델 미호출`,
   `AI 사용 불가 · 대체 초안`). A mini-app must not relabel a simulation as AI.
 - Keep navigation to the verified official channel user-initiated; no Toss SDK call is
@@ -86,8 +87,8 @@ can call them without a new SDK. Requirements for that frontend:
 The application makes no paid API calls and has no external integration today, so the
 measured operating cost of this repository is **KRW 0** beyond the machine it runs on.
 The AI path is simulation-only by default; a live pilot is estimated at roughly
-**$0.0016 per analysis** (about 2 KRW at 1 400 KRW/USD) from the configured list prices.
-That is an estimate, not measured spend, and no live call has been made.
+**$0.0045 per analysis** (about 6 KRW at 1 400 KRW/USD) from the configured list prices
+for `gpt-6.1-terra`. That is an estimate, not measured spend, and no live call has been made.
 A production deployment (managed Postgres/SQLite storage, image processing CPU, object
 storage) has **not** been measured. The target of under KRW 50,000/month remains an
 assumption to validate with real usage data, not a result.

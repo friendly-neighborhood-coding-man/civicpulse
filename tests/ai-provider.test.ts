@@ -9,6 +9,8 @@ import {
   getAiTimeoutMs,
   getOpenAiBaseUrl,
   getOpenAiModel,
+  getPriceAssumptions,
+  getReasoningEffort,
 } from "@/lib/ai/config";
 import { prepareModelImage } from "@/lib/ai/image";
 import { buildOpenAiRequestBody, OpenAiProvider, parseResponsesBody } from "@/lib/ai/providers/openai";
@@ -34,6 +36,7 @@ const ENV_KEYS = [
   "OPENAI_API_KEY",
   "CIVICPULSE_AI_MODEL",
   "CIVICPULSE_AI_BASE_URL",
+  "CIVICPULSE_AI_REASONING_EFFORT",
 ] as const;
 
 let saved: Record<string, string | undefined>;
@@ -44,6 +47,7 @@ beforeEach(() => {
   delete process.env.OPENAI_API_KEY;
   delete process.env.CIVICPULSE_AI_MODEL;
   delete process.env.CIVICPULSE_AI_BASE_URL;
+  delete process.env.CIVICPULSE_AI_REASONING_EFFORT;
 });
 
 afterEach(() => {
@@ -82,6 +86,35 @@ describe("AI configuration", () => {
     expect(getOpenAiModel()).toMatch(/^[a-zA-Z0-9._:-]{1,64}$/);
     expect(getAiTimeoutMs()).toBeGreaterThanOrEqual(3_000);
     expect(getAiMaxOutputTokens()).toBeGreaterThanOrEqual(600);
+  });
+
+  it("defaults to the current documented model, its prices and bounded reasoning", () => {
+    // The previous default, gpt-5-mini, is marked deprecated on its model page.
+    expect(DEFAULT_OPENAI_MODEL).toBe("gpt-6.1-terra");
+    expect(DEFAULT_OPENAI_MODEL).not.toBe("gpt-5-mini");
+    expect(getPriceAssumptions()).toMatchObject({
+      inputPerMTokUsd: 1,
+      outputPerMTokUsd: 5,
+      checkedAt: "2026-11-28",
+    });
+    expect(getReasoningEffort()).toBe("low");
+    const body = buildOpenAiRequestBody(REQUEST, {
+      model: DEFAULT_OPENAI_MODEL,
+      reasoningEffort: getReasoningEffort(),
+      maxOutputTokens: 1_200,
+    });
+    expect(body.model).toBe("gpt-6.1-terra");
+    expect(body.reasoning).toEqual({ effort: "low" });
+
+    process.env.CIVICPULSE_AI_REASONING_EFFORT = "off";
+    expect(getReasoningEffort()).toBe("off");
+    expect(
+      buildOpenAiRequestBody(REQUEST, {
+        model: DEFAULT_OPENAI_MODEL,
+        reasoningEffort: "off",
+        maxOutputTokens: 1_200,
+      }),
+    ).not.toHaveProperty("reasoning");
   });
 
   it("ignores a malformed model name and a non-http base URL", () => {

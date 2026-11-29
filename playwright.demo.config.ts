@@ -39,5 +39,21 @@ export default defineConfig({
   },
   // Pixel 5 is a Chromium phone descriptor; iPhone descriptors default to
   // WebKit, which this repository's browser setup does not install.
-  projects: [{ name: "mobile-chromium", use: { ...devices["Pixel 5"] } }],
+  projects: [
+    {
+      name: "mobile-chromium",
+      use: { ...devices["Pixel 5"] },
+      testMatch: /ai-demo\.spec\.ts/,
+    },
+    {
+      name: "journey-mobile",
+      use: { ...devices["Pixel 5"] },
+      testMatch: /journey\.spec\.ts/,
+    },
+    {
+      name: "journey-desktop",
+      use: { ...devices["Desktop Chrome"] },
+      testMatch: /journey\.spec\.ts/,
+    },
+  ],
 });

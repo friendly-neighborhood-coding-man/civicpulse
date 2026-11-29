@@ -121,18 +121,27 @@ and check `/api/health` reports the expected schema version.
 - If live mode is selected without a key, the server records an explicit
   `missing_credentials` fallback. It does **not** run the simulation and label it as a
   model result.
-- Default model `gpt-5-mini`; its official page lists image input, structured outputs
-  and the Responses endpoint, and marks the snapshot deprecated. Set
-  `CIVICPULSE_AI_MODEL` to a current vision model before a paid run.
+- Default model `gpt-6.1-terra` (official page checked 2026-11-28): image input,
+  Structured Outputs, Responses API, $1/$5 per 1M input/output tokens. The app
+  sends `reasoning.effort=low`; set `CIVICPULSE_AI_REASONING_EFFORT=off` for a
+  non-reasoning model override. The old `gpt-5-mini` default is deprecated.
 - Every call sends one ≤512 px, metadata-free JPEG copy plus the citizen's text and the
   district label. Original files, precise coordinates, the landmark and account
-  identifiers are not sent.
+  identifiers are not sent. The copy is **not pixel-redacted**: faces or plates
+  may be visible, and the form requires explicit consent for that transfer.
+- Attempts are reserved in `ai_call_reservations` before the call, in the same
+  transaction as the budget check. Concurrent identical requests make one call;
+  failed/malformed attempts still count; stale pending rows are abandoned after
+  two minutes. This bounds attempts, not provider billing — set a provider-side
+  spending limit as the hard stop.
 - Bounds: `CIVICPULSE_AI_TIMEOUT_MS` (25 s), `CIVICPULSE_AI_MAX_OUTPUT_TOKENS` (2 500),
   `CIVICPULSE_AI_DAILY_LIMIT` (100), `CIVICPULSE_AI_USER_DAILY_LIMIT` (10),
   `CIVICPULSE_AI_PER_REPORT_LIMIT` (5). A zero daily limit disables live calls.
 - Data: `report_analyses` stores the validated result, provenance, failure code,
-  guardrail counts and token counts — never the API key, prompt, image bytes or provider
-  error body. `npm run ai:usage` prints aggregate counts and an **estimate** only.
+  guardrail counts and token counts. `ai_call_reservations` stores attempt ids,
+  a hash fingerprint, provider/model, status and timestamps. Neither stores the
+  API key, prompt, citizen text, image bytes or provider error body.
+  `npm run ai:usage` prints aggregate counts and an **estimate** only.
 - Provider retention/training/residency is unknown. `store: false` is not a
   zero-retention guarantee, and no such claim is made in the UI or docs.
 - **No live call has been verified.** See [AI.md](AI.md) for the operator smoke test

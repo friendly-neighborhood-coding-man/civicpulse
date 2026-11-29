@@ -394,18 +394,43 @@ POST /api/reports (unchanged, deterministic draft)
   (provenance, sections, apply, optional clarification, retry). The deterministic path
   remains available and is covered by the existing browser specs.
 
-## Verification status (stage 14)
+## Dispatch accounting and consent (stage 15)
+
+- **Reservation before call.** `ai_call_reservations` is inserted inside the
+  same `BEGIN IMMEDIATE` transaction that checks the per-report and live
+  budgets. A partial unique index on `(report_id, input_fingerprint)` for
+  `status = 'pending'` makes concurrent identical requests collapse to one
+  provider invocation; the loser gets `409 ANALYSIS_IN_PROGRESS`.
+- **Failed attempts count.** The reservation is `billable = 1` for a live
+  provider and is settled to `failed` when the call times out, the reply is
+  malformed, or guardrails reject it. The analysis row is still a labelled
+  fallback. Budget queries count reservations, not `mode = 'live'` analyses.
+- **Crash recovery.** A pending row older than two minutes is marked
+  `abandoned` by the next attempt so a report cannot stay locked. Abandoned rows
+  stay billable, which under-spends rather than overspends.
+- **Privacy.** The table has no prompt, citizen text, image, or provider body:
+  ids, a hash fingerprint, mode, provider/model, status, failure code, analysis
+  id and timestamps only.
+- **Consent.** The external-transfer checkbox is unchecked by default, states
+  that the resized image may still contain faces or plates, and the server
+  returns 400 without it before any reservation exists.
+- **Model.** The default is `gpt-6.1-terra` (image input, Structured Outputs,
+  Responses API, $1/$5 per 1M tokens), with `reasoning.effort=low` and a bounded
+  output budget. The deprecated `gpt-5-mini` is no longer the default.
+
+## Verification status (stage 15)
 
 | Check | Result |
 |---|---|
 | `npm run typecheck` | PASS |
 | `npm run lint` | PASS |
-| `npm test` | PASS — 208 tests / 31 files |
+| `npm test` | PASS — 215 tests / 32 files |
 | `npm run build` | PASS |
 | `npm run e2e` | PASS — 21 Chromium tests (19 desktop + 2 phone-sized AI) |
 | `npm run e2e:password` | PASS — 4 password-mode Chromium tests |
 | `npm run e2e:fallback` | PASS — live mode without a key shows an explicit fallback |
-| `npm run e2e:demo` | PASS — synthetic screenshots in `docs/screenshots/` |
+| `npm run e2e:consent` | PASS — 2 browser tests against a local provider stub |
+| `npm run e2e:demo` | PASS — 3 tests: AI screenshots + full journey on phone and desktop |
 | Live provider | **NOT VERIFIED** — `LIVE_MODEL_NOT_VERIFIED`, no key/budget |
 
 ## Known limitations (stage 14)
@@ -416,8 +441,11 @@ POST /api/reports (unchanged, deterministic draft)
   the absence of an AI privacy warning is not proof of safety.
 - Provider retention, training and residency are unknown; `store: false` is not a
   zero-retention guarantee. No such claim is made in the UI.
-- The default model (`gpt-5-mini`) is marked deprecated on its official page; operators
-  must choose a current model. No live call has been verified.
+- The live provider has never been called. `gpt-6.1-terra` is current and
+  documented, but no real inference, latency or invoice has been observed.
+- The call-count budget is not a currency cap; provider billing can differ.
+- The consent suite drives a local stub, so it verifies the transfer gate and
+  request shape, not model quality.
 - Simulation analyses the pixels of nothing: observations exist only for the three
   shipped synthetic samples, matched by SHA-256.
 - The fallback draft is the deterministic template; it is not an analysis and cannot be

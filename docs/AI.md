@@ -1,10 +1,14 @@
 # Multimodal reporting assistant (stage 12)
 
 > **Status:** simulation path **VERIFIED** locally (unit + Chromium).
-> The live provider adapter is implemented and contract-tested against a stub,
+> The live provider adapter is implemented and contract-tested against stubs,
 > but **no real API call has been made**: `LIVE_MODEL_NOT_VERIFIED`.
 > Do not describe live inference as working until an authorized smoke test
 > succeeds and its sanitized output is recorded.
+>
+> Stage 15 adds durable pre-call reservations, a browser consent suite that
+> drives the real client → server → provider path against a **local stub**, and
+> the current `gpt-6.1-terra` default. None of that is a live provider call.
 
 The assistant turns one private photo, an approximate district, and a short
 citizen description into **structured observations** plus an **editable Korean
@@ -40,9 +44,12 @@ server from the district the citizen chose; the model never chooses an address.
 2. `POST /api/reports/{publicId}/analysis` (same-origin, authenticated, owner
    only, draft only):
    - checks consent when the provider is external;
-   - enforces per-report attempts and rolling-24h per-user/global live budgets;
    - reuses the stored result for identical inputs unless `refresh: true`;
-   - prepares the image (see privacy) and makes **one** provider call;
+   - prepares the image (see privacy), then atomically checks the per-report and
+     rolling-24h live budgets and writes a **durable reservation** before the
+     call;
+   - makes **one** provider call; the reservation counts the attempt even when
+     the reply times out, is malformed or is rejected by guardrails;
    - validates the JSON, runs deterministic guardrails, then stores provenance
      and the result.
 3. `POST /api/reports/{publicId}/analysis/apply` copies the draft into the
@@ -79,18 +86,24 @@ official documentation checked on 2026-11-27:
 - the response body is read with a 256 KiB cap; refusals, `incomplete`,
   non-JSON and multiple text parts become typed failures.
 
-Default model: `gpt-5-mini`. Its official model page lists image input,
-structured outputs and the Responses endpoint, and marks the snapshot
-**deprecated**; set `CIVICPULSE_AI_MODEL` to the operator's current choice before
-a paid run. `reasoning.effort` is omitted unless
-`CIVICPULSE_AI_REASONING_EFFORT` is set, so a non-reasoning model is not sent an
-unsupported parameter.
+Default model: **`gpt-6.1-terra`** (checked 2026-11-28). Its official model page
+lists image input, structured outputs, the Responses endpoint, and reasoning
+efforts `none`/`low`/`medium`/`high`/`xhigh`/`max`; it is a current model, not a
+deprecated snapshot. List prices are **$1 input / $5 output per 1M tokens**.
+The app sends `reasoning.effort = "low"` by default to bound latency and output
+tokens; set `CIVICPULSE_AI_REASONING_EFFORT=off` when overriding with a
+non-reasoning model. The previous default, `gpt-5-mini`, is marked deprecated
+and must not be used for a paid run.
 
 ## Privacy
 
 - Only the **working copy** is read, and it is decoded and re-encoded as a
   ≤512 px JPEG. `sharp` drops EXIF unless asked to keep it, so GPS, camera
   serial, orientation metadata and the original bytes never reach the provider.
+- **That copy is not pixel-redacted.** Faces, number plates or other identifying
+  details may still be visible and are sent to the provider. Resizing and EXIF
+  removal are not anonymity. The form states this and requires explicit
+  opt-in, separate from the later publication redaction step.
 - The provider receives the district label (`서울 마포구`) and the citizen's
   text. It does **not** receive precise coordinates, the landmark, the original
   filename, the account email or the storage key.
@@ -149,27 +162,53 @@ All values are read and clamped at call time; a typo cannot disable a limit.
 | --- | --- | --- |
 | `CIVICPULSE_AI_TIMEOUT_MS` | 25 000 | Abort deadline for one call |
 | `CIVICPULSE_AI_MAX_OUTPUT_TOKENS` | 2 500 | Includes reasoning tokens |
-| `CIVICPULSE_AI_DAILY_LIMIT` | 100 | Live calls/day, all users (0 disables) |
-| `CIVICPULSE_AI_USER_DAILY_LIMIT` | 10 | Live calls/day, one account |
+| `CIVICPULSE_AI_DAILY_LIMIT` | 100 | Billable attempts/day, all users (0 disables) |
+| `CIVICPULSE_AI_USER_DAILY_LIMIT` | 10 | Billable attempts/day, one account |
 | `CIVICPULSE_AI_PER_REPORT_LIMIT` | 5 | Attempts per report, all modes |
-| `CIVICPULSE_AI_PRICE_INPUT_PER_MTOK` | 0.25 | **Estimate** input USD/1M |
-| `CIVICPULSE_AI_PRICE_OUTPUT_PER_MTOK` | 2 | **Estimate** output USD/1M |
+| `CIVICPULSE_AI_PRICE_INPUT_PER_MTOK` | 1 | **Estimate** input USD/1M |
+| `CIVICPULSE_AI_PRICE_OUTPUT_PER_MTOK` | 5 | **Estimate** output USD/1M |
 
 - One image per analysis, resized before transmission, bounded output tokens,
   one timeout, no automatic retries (a retry is a new, separately limited
   request), and an identical-input cache to stop double-tap calls.
 - The route adds a per-process 8/min guard; the durable per-report and daily
   limits are SQL counts, so they survive a restart.
+
+### Dispatch accounting (stage 15)
+
+`ai_call_reservations` is written **before** a provider call, in the same
+`BEGIN IMMEDIATE` transaction that checks the budgets. This closes the gap the
+independent review found:
+
+- Two simultaneous identical requests: a partial unique index on
+  `(report_id, input_fingerprint) WHERE status = 'pending'` lets exactly one
+  reserve; the other gets `409 ANALYSIS_IN_PROGRESS` and never calls the
+  provider.
+- Different simultaneous requests: the check-and-reserve transaction serialises,
+  so a one-call global budget admits one call.
+- A timeout, malformed reply or guardrail rejection still leaves a `billable = 1`
+  reservation, so the attempt counts. The stored analysis remains a labelled
+  fallback.
+- Crash recovery: a pending row older than two minutes (twice the maximum
+  request timeout) is marked `abandoned` by the next attempt. It stays billable,
+  which errs toward under-spending rather than overspending.
+- The table stores only report/owner ids, a hash fingerprint, mode,
+  provider/model, status, failure code, analysis id and timestamps. No prompt,
+  citizen text, image bytes or provider error body.
+- This is a **request-count** control. It is not a currency cap: provider
+  billing and token accounting can differ, and a failed request may still be
+  billed. Set a provider-side spending limit as the hard stop.
 - `npm run ai:usage` prints aggregate counts, token totals and an **estimate**
   only. It never selects report text, prompts or hashes.
 
 ### Estimated cost (not measured)
 
-At the placeholder list prices above, one analysis of roughly 1 500 input + 600
-output tokens is about **$0.0016** (≈ 2 KRW at 1 400 KRW/USD). A 100-analysis
-pilot is therefore on the order of a few hundred won. These are estimates from
-published prices, not an invoice, and the image-token count varies by model and
-detail level. Measure with `npm run ai:usage` after a real call.
+At the list prices above, one analysis of roughly 1 500 input + 600 output
+tokens is about **$0.0045** (≈ 6 KRW at 1 400 KRW/USD). A 100-analysis pilot is
+on the order of a few hundred won. These are estimates from published prices,
+not an invoice, and the image-token count varies by model and detail level.
+Measure with `npm run ai:usage` after a real call; it now reports billable
+attempts from the reservation table as well as token totals.
 
 ## Operator smoke test (only with an authorized budget)
 
@@ -200,6 +239,10 @@ If any of these cannot be done, the honest status remains
 - No streaming; the panel waits for one bounded request.
 - Rate limiting is per process in front of SQL daily limits; a multi-instance
   deployment would need a shared limiter.
+- The call-count budget is not a guaranteed currency cap. It bounds attempts,
+  not provider-side billing.
+- The consent suite uses a local stub, not a model; it verifies consent, request
+  shape and provenance, not inference quality.
 
 ## Apps in Toss boundary
 

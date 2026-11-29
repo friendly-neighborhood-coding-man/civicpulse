@@ -312,7 +312,7 @@ export default function NewReportForm({ areas, categories, ai }: Props) {
           </p>
           <p className="mt-1">
             {ai.mode === "live" && ai.configured
-              ? `메타데이터를 제거하고 줄인 사진 사본만 ${ai.provider ?? "외부 AI 서비스"}${ai.model ? ` (${ai.model})` : ""}에 보냅니다. 원본 파일과 정확한 좌표는 보내지 않습니다.`
+              ? `크기를 줄이고 메타데이터를 제거한 사진 사본을 ${ai.provider ?? "외부 AI 서비스"}${ai.model ? ` (${ai.model})` : ""}에 보냅니다. 다만 얼굴·번호판 등 식별 가능한 부분이 자동으로 가려지지는 않습니다. 원본 파일과 정확한 좌표는 보내지 않습니다.`
               : ai.mode === "live"
                 ? "분석을 실행하면 규칙 기반 대체 초안이 저장되고, 사진은 서버 밖으로 나가지 않습니다."
                 : "실제 언어 모델을 호출하지 않고 규칙 기반 초안을 만듭니다. 합성 샘플 사진에 한해 미리 작성된 관찰을 보여줍니다."}
@@ -330,8 +330,9 @@ export default function NewReportForm({ areas, categories, ai }: Props) {
                 className="mt-0.5"
               />
               <span>
-                사진과 설명을 외부 AI 서비스로 전송하는 것에 동의합니다. (선택)
-                동의하지 않으면 AI 없이 초안을 만들 수 있습니다.
+                사진에 얼굴·번호판 등 식별 가능한 내용이 포함될 수 있음을
+                이해했으며, 사진과 설명을 외부 AI 서비스로 전송하는 것에
+                동의합니다. 동의하지 않으면 AI 없이 초안을 만들 수 있습니다.
               </span>
             </label>
           ) : null}

@@ -100,3 +100,16 @@ To run it later (only with authorization and a provider-side spending limit):
 
 `stack/14-ai-demo-polish`: mobile viewport journey, reproducible demo script,
 synthetic screenshots, final handoff. No merge.
+
+## Addendum (2026-11-28): stage-13 CI repaired
+
+GitHub Actions on this PR failed at **Lint** for head `e5e5ae8`
+(run 45947458538). Reproduced locally in a worktree: `eslint` reported
+`src/lib/domain/analysis.ts:234 'code' is defined but never used` — the failure
+code parameter of `fallbackResult` survived after its message moved into the
+single fallback notice.
+
+Fix commit `7405ff8` removes the unused parameter (no behaviour change). The
+stage-13 branch was pushed again and its check runs now report
+**completed/success**. Stage 14 was updated with a forward merge (`a655590`),
+not a rewrite, so the stack stays reviewable.

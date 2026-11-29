@@ -65,3 +65,11 @@ panel keeps its two-column layout.
 Operator decisions: authorize a bounded live smoke test, choose a current model
 and prices, review the Korean copy, and decide whether to deploy. No further
 stacked stage is planned.
+
+## Addendum (2026-11-28): forward merge from stage 13
+
+Stage 13 needed a lint fix (`7405ff8`). This branch received it through a
+non-force forward merge, `a655590`, so the stack is consistent without rewriting
+history. Content is unchanged from `7640bfe`; PR check runs report
+**completed/success**. The full journey and consent suites were added later on
+`stack/15-ai-release-corrections`.

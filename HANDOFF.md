@@ -1,280 +1,194 @@
-# CivicPulse — handoff (multimodal AI mission)
+# CivicPulse — handoff (AI release corrections)
 
-Latest verified head: **`stack/14-ai-demo-polish`**, at the commit containing this
-file (`git log -1`). Date: **2026-11-27**.
+Latest verified head: **`stack/15-ai-release-corrections`**, at the commit
+containing this file (`git log -1`). Date: **2026-11-29**.
 Repository: <https://github.com/friendly-neighborhood-coding-man/civicpulse>.
 
-Everything in this work is synthetic. No real complaint was created or sent, no
+Everything here is synthetic. No real complaint was created or sent, no
 email/SMS was sent, no government contact was invented as working, nothing was
 deployed, no repository setting was changed, no Toss SDK was added, and **no paid
-API call was made**. The AI provider is simulated by default and the live adapter
-is **not verified** (`LIVE_MODEL_NOT_VERIFIED`).
+API call was made**. The default AI path is a simulation and the live adapter is
+**not verified** (`LIVE_MODEL_NOT_VERIFIED`).
 
-## Branches
+## Branches and CI
 
-| Stage | Branch | Base | Head |
-|---|---|---|---|
-| 01 Foundation | `stack/01-foundation` | `main` | `2c8fe47` |
-| 02 Report creation | `stack/02-report-creation` | `stack/01-foundation` | `3ad88fc` |
-| 03 Privacy & publication | `stack/03-privacy` | `stack/02-report-creation` | `568614f` |
-| 04 Community & tracking | `stack/04-community` | `stack/03-privacy` | `3221194` |
-| 05 Follow-up workflow | `stack/05-followup` | `stack/04-community` | `b1cd7c7` |
-| 06 Demo & Toss readiness | `stack/06-delivery` | `stack/05-followup` | `280b590` |
-| 07 Security hardening | `stack/07-security-hardening` | `stack/06-delivery` | `b380411` |
-| 08 Takedown & follow-up | `stack/08-takedown-and-followup` | `stack/07-security-hardening` | `aed422f` |
-| 09 Review corrections | `stack/09-review-corrections` | `stack/08-takedown-and-followup` | `f182b38` |
-| 10 Identity & retention | `stack/10-identity-and-retention` | `stack/09-review-corrections` | `27dcf10` |
-| 11 Auth privacy corrections | `stack/11-auth-privacy-corrections` | `stack/10-identity-and-retention` | `f26d09d` |
-| 12 Multimodal AI | `stack/12-multimodal-ai` | `stack/11-auth-privacy-corrections` | `fc9e9c1` |
-| 13 AI verification | `stack/13-ai-verification` | `stack/12-multimodal-ai` | `e5e5ae8` |
-| 14 AI demo polish | `stack/14-ai-demo-polish` | `stack/13-ai-verification` | this commit |
+| Stage | Branch | Base | Head | CI |
+|---|---|---|---|---|
+| 12 | `stack/12-multimodal-ai` | `stack/11-auth-privacy-corrections` | `fc9e9c1` | **success** |
+| 13 | `stack/13-ai-verification` | `stack/12-multimodal-ai` | `7405ff8` | **success** |
+| 14 | `stack/14-ai-demo-polish` | `stack/13-ai-verification` | `a655590` | **success** |
+| 15 | `stack/15-ai-release-corrections` | `stack/14-ai-demo-polish` | this commit | see PR |
 
-All four new branches are pushed. `stack/12-multimodal-ai` also contains the
-preliminary homepage copy fix (`ad20258`): official status is described as a cited
-portal, not a verified case.
+- `7405ff8` fixes stage 13's lint failure (unused `failure code` parameter). It
+  was reproduced locally: `analysis.ts:234 'code' is defined but never used`.
+- `a655590` is a **forward merge** of stage 13 into stage 14, so the stack is
+  consistent without a rewrite. Content is identical to `7640bfe`.
+- Draft PRs **#13**, **#14** and **#15** exist and are unmerged. Stage 15 needs a
+  new Draft PR; `gh` is not installed here, so use:
 
-### Draft PRs
+  <https://github.com/friendly-neighborhood-coding-man/civicpulse/compare/stack/14-ai-demo-polish...stack/15-ai-release-corrections?expand=1>
 
-Draft PRs **#2–#12** exist on the remote and are unmerged. PR #12 tracks stage 11.
-No PR was opened for stages 12–14 because this sandbox has no `gh` binary and no
-GitHub authentication. The bodies are committed.
+  or, once authenticated:
 
-Open them with the GitHub compare links (choose **Create draft pull request**):
+  ```bash
+  gh pr create --draft \
+    --base stack/14-ai-demo-polish --head stack/15-ai-release-corrections \
+    --title "15 · AI Release Corrections" \
+    --body-file docs/pr/15-ai-release-corrections.md
+  ```
 
-- <https://github.com/friendly-neighborhood-coding-man/civicpulse/compare/stack/11-auth-privacy-corrections...stack/12-multimodal-ai?expand=1>
-- <https://github.com/friendly-neighborhood-coding-man/civicpulse/compare/stack/12-multimodal-ai...stack/13-ai-verification?expand=1>
-- <https://github.com/friendly-neighborhood-coding-man/civicpulse/compare/stack/13-ai-verification...stack/14-ai-demo-polish?expand=1>
+## Independent review findings and fixes
 
-Or, once `gh` is installed and authenticated:
+### 1. Concurrent requests could bypass the AI call budget (pilot blocker)
 
-```bash
-gh pr create --draft \
-  --base stack/11-auth-privacy-corrections --head stack/12-multimodal-ai \
-  --title "12 · Multimodal Reporting Assistant" \
-  --body-file docs/pr/12-multimodal-ai.md
+The review on PR #13 found that budget checks ran before the `await` on the
+provider, while the analysis row was inserted after it. Reproduced on the
+pre-fix head with a delayed stub:
 
-gh pr create --draft \
-  --base stack/12-multimodal-ai --head stack/13-ai-verification \
-  --title "13 · AI Verification" \
-  --body-file docs/pr/13-ai-verification.md
+- two identical concurrent requests → **2 provider calls** (expected 1);
+- two failed live attempts under a one-call global budget → **2 attempts**
+  (expected the second to be refused).
 
-gh pr create --draft \
-  --base stack/13-ai-verification --head stack/14-ai-demo-polish \
-  --title "14 · AI Demo Polish" \
-  --body-file docs/pr/14-ai-demo-polish.md
-```
+Fix (migration 11 + `src/lib/domain/analysis.ts`):
 
-## What the AI work actually does
+- `ai_call_reservations` is inserted **before** the call, in the same
+  `BEGIN IMMEDIATE` transaction as the per-report and live budget checks.
+- A partial unique index on `(report_id, input_fingerprint) WHERE status='pending'`
+  makes the second identical request fail with `409 ANALYSIS_IN_PROGRESS` before
+  any provider call.
+- A live attempt is `billable = 1` from reservation time, so timeout, malformed
+  JSON and guardrail rejection still count. The budget queries count
+  reservations, not `mode='live'` analyses.
+- Pending rows older than two minutes are marked `abandoned` by the next attempt
+  (crash recovery). They stay billable, which errs toward under-spending.
+- The table stores no prompt, citizen text, image or provider body.
 
-A citizen can upload a photo, pick an approximate district, type a short
-description, and press **AI로 제보 정리하기**. The server creates the private
-draft first (the existing deterministic path), then makes **one** provider call
-that returns a versioned JSON object: category, visible observations, hedged
-interpretations, safety concerns, uncertainties, missing evidence, privacy
-warnings, next steps, at most one optional clarification question, and a
-four-field Korean draft.
+Tests: `tests/ai-accounting.test.ts` (6) covers identical overlap, different
+reports at a one-call limit, timeout accounting, malformed accounting, restart
+plus stale recovery, and simulation not consuming the live budget. The consent
+browser suite also replays an HTTP request and asserts no second provider call.
 
-Nothing is published or filed. The result is validated with a strict schema, then
-filtered by deterministic guardrails, then stored with its provenance. The
-citizen must explicitly **apply** the draft; text they already edited is never
-silently replaced. The deterministic path remains available without AI.
+### 2. Consent disclosure was imprecise (pilot blocker)
 
-Key files:
+The resized copy is metadata-free but **not pixel-redacted**. The form now says
+so explicitly, the checkbox is unchecked by default and no longer says
+“(선택)”, and the server rejects an external call without consent **before** any
+reservation. `e2e-consent/ai-consent.spec.ts` drives the real browser path
+against a local Responses stub: no call before opt-in, exactly one after, and the
+panel shows live provenance only then.
 
-- `src/lib/ai/` — schema, prompt, guardrails, image preparation, config, providers.
-- `src/lib/domain/analysis.ts` — consent, limits, cache, provider call, fallback, apply.
-- `src/app/api/reports/[publicId]/analysis/` — analysis and apply routes.
-- `src/components/AnalysisPanel.tsx`, `NewReportForm.tsx` — UI.
-- Migration 10 — `report_analyses` + `reports.applied_analysis_id`.
-- `docs/AI.md` — the full design, privacy, cost and operator notes.
+### 3. Stage-13 CI was red
 
-## Provider and model
+Fixed at `7405ff8`; stage 14 forward-merged at `a655590`. Both commits now have
+`completed/success` check runs. This is not hidden behind stage 14's green run:
+the stage-13 branch itself is green.
 
-- Adapter: **OpenAI Responses API** over `fetch` (no SDK dependency).
-- Default model: **`gpt-5-mini`**. Its official model page lists image input,
-  structured outputs and the Responses endpoint, and marks the snapshot
-  **deprecated**; set `CIVICPULSE_AI_MODEL` to a current vision model before a paid
-  run.
-- Request: one `input_text` part (JSON data), one `input_image` part (base64,
-  `detail: "low"`), `store: false`, bounded `max_output_tokens`, Structured Outputs
-  (`json_schema`, `strict`), 256 KiB response cap, caller timeout.
-- Modes: `CIVICPULSE_AI_MODE=mock` (default simulation) or `openai`. Live mode
-  without `OPENAI_API_KEY` records an explicit `missing_credentials` fallback.
+## Provider, model and inference status
 
-### Mock vs. real verification
+- Adapter: OpenAI Responses API via `fetch` (no SDK).
+- Default model: **`gpt-6.1-terra`** (official page checked 2026-11-28): image
+  input, Structured Outputs, Responses API, $1/$5 per 1M input/output tokens.
+  `reasoning.effort` defaults to `low`; set `off` for a non-reasoning override.
+  The old `gpt-5-mini` default is deprecated.
+- Modes: simulation (default) or `openai`. Live mode without a key records an
+  explicit `missing_credentials` fallback — never simulated output labelled as a
+  model result.
 
 | Path | Status |
 |---|---|
-| Simulation (default) | **VERIFIED** in unit tests and Chromium; observations are human-written for the three shipped samples and labelled `시뮬레이션 · 모델 미호출` |
-| Live adapter | **CONTRACT-TESTED ONLY** with a stub `fetch`; `LIVE_MODEL_NOT_VERIFIED` |
-| Live without key | **VERIFIED** in Chromium: explicit `AI 사용 불가 · 대체 초안`, no observations, no simulation label |
-| Real provider call | **NONE.** `OPENAI_API_KEY` is absent; no spend authorized |
+| Simulation | **VERIFIED** — unit + Chromium; human-written fixtures, labelled |
+| Live adapter | **CONTRACT-TESTED** against stubs only |
+| Live without key | **VERIFIED** — explicit fallback in Chromium |
+| Real provider call | **NONE** — `LIVE_MODEL_NOT_VERIFIED` |
 
 ### Operator smoke test (only with authorization and a spending limit)
 
-1. Set `CIVICPULSE_AI_MODE=openai`, `OPENAI_API_KEY`, a current
-   `CIVICPULSE_AI_MODEL`, `CIVICPULSE_AI_DAILY_LIMIT=1`,
-   `CIVICPULSE_AI_USER_DAILY_LIMIT=1`, `CIVICPULSE_AI_PER_REPORT_LIMIT=1`.
-2. Use a synthetic sample photo and one short description; tick the external
-   transfer consent.
-3. Record the panel's provenance (must say **실제 AI 분석**), the sanitized
-   observation text, and `npm run ai:usage`.
+1. Set `CIVICPULSE_AI_MODE=openai`, `OPENAI_API_KEY`,
+   `CIVICPULSE_AI_MODEL=gpt-6.1-terra`, `CIVICPULSE_AI_DAILY_LIMIT=1`,
+   `CIVICPULSE_AI_USER_DAILY_LIMIT=1`, `CIVICPULSE_AI_PER_REPORT_LIMIT=1`, and a
+   provider-side spending limit.
+2. Use one synthetic sample photo and one short description; tick consent.
+3. Confirm the panel says **실제 AI 분석**, record sanitized observations and
+   `npm run ai:usage`, and check the provider invoice separately.
 4. Set the mode back to `mock`.
 
-Until that succeeds, every public statement must keep the simulation/live
-distinction and must not claim real inference.
-
-## Example structured output (synthetic)
-
-For `public/samples/sidewalk.jpg` in simulation mode:
-
-```json
-{
-  "category": "sidewalk",
-  "categoryConfidence": "medium",
-  "observations": [
-    "격자 모양 줄눈이 있는 보도 포장면이 보입니다.",
-    "왼쪽 아래 포장면에 어두운 색의 갈라진 형태가 보입니다.",
-    "그 옆에 주변과 색이 다른 밝은 판과 회색 판이 놓여 있습니다.",
-    "오른쪽에 주황색 말뚝(볼라드) 하나가 서 있습니다."
-  ],
-  "interpretations": [
-    "보도블록이 깨지거나 들떠 있을 가능성이 있습니다.",
-    "색이 다른 판은 임시로 덮어 둔 보수 자재일 수 있습니다."
-  ],
-  "uncertainties": [
-    "실제 사고나 피해가 있었는지는 확인되지 않았습니다.",
-    "문제가 언제부터 있었는지는 사진만으로 알 수 없습니다.",
-    "정확한 위치는 구역 단위로만 기록되어 있습니다."
-  ],
-  "clarificationQuestion": "문제가 있는 부분이 사람들이 주로 걷는 길 한가운데에 있나요, 가장자리에 있나요?",
-  "draft": {
-    "title": "보도블록 파손 의심 구간 점검 요청",
-    "summary": "사진에는 보도 포장면 일부가 갈라지고 색이 다른 판이 놓여 있는 모습이 보입니다. 제보자는 \"여기 길이 깨져서 위험해요\"라고 설명했습니다.",
-    "concern": "보행 중 걸려 넘어질 우려가 있어 보입니다. 실제 사고 발생 여부는 확인되지 않았습니다.",
-    "requestedAction": "관할 기관에서 현장을 확인하고, 필요하면 파손된 보도블록을 보수해 주시기 바랍니다."
-  }
-}
-```
-
-This is a **pre-written fixture**, not model output. The provenance stored with it
-is `mode = 'mock'`, `simulatedObservations = true`.
-
-With live mode and no key, the stored fallback has `status = 'fallback'`,
-`failure.code = 'missing_credentials'`, no observations, and the deterministic
-request sentence only. It cannot be applied from the panel.
-
-## Verification (run on this head)
+## Verification (working head)
 
 | Check | Result |
 |---|---|
-| `npm run typecheck` | PASS |
-| `npm run lint` | PASS |
-| `npm test` | **208 tests / 31 files** PASS |
+| `npm run check` | **PASS — 215 tests / 32 files** |
 | `npm run build` | PASS |
-| `npm run e2e` | **21 passed** — 19 desktop + 2 phone-sized AI |
+| `npm run e2e` | **21 passed** (19 desktop + 2 phone-sized AI) |
 | `npm run e2e:password` | **4 passed** |
 | `npm run e2e:fallback` | **1 passed** |
-| `npm run e2e:demo` | **1 passed**; five synthetic PNGs |
+| `npm run e2e:consent` | **2 passed** (local stub) |
+| `npm run e2e:demo` | **3 passed** (screenshots + phone and desktop journeys) |
 
-New AI coverage includes: strict schema/extra-field/oversize rejection, injection-
-derived fabricated contacts, legal assertions, certainty, plate and address drops,
-missing credentials, timeout/network/schema/guardrail fallbacks, consent, duplicate
-invocation reuse, per-report and per-user budgets, zero budget, published-report
-refusal, cross-user and cross-report 404s, citizen-edit overwrite protection,
-unbounded clarification input, and the no-key fallback UI.
-
-## Privacy and security review findings
-
-1. Account enumeration and logout/deletion defects from the stage-11 review are
-   fixed and covered (`docs/pr/11-auth-privacy-corrections.md`).
-2. Only the metadata-free 512 px working copy is sent; originals, GPS, exact
-   coordinates, landmark, account identity and storage keys are not.
-3. Consent is required only when an external transfer can actually happen; the
-   server re-checks it and returns 400 without it.
-4. Model output is untrusted: strict schema, no URL/agency/legal fields, and
-   deterministic guardrails that reject a whole draft rather than partially
-   cleaning it. Model text cannot choose a database row, URL or authorization.
-5. Prompt injection is reduced by passing citizen text as JSON data and contained
-   by schema/guardrails; no image OCR pipeline exists, so injection via image text
-   is not testable here.
-6. No key, prompt, image bytes or provider error body is logged or stored. The
-   fallback deliberately quotes the citizen's own words, which is their text, not
-   model output.
-7. `store: false` is **not** a zero-retention guarantee; provider retention,
-   training and residency are unknown and not claimed.
+The browser suites use a production build. The full journey covers: synthetic
+photo + description → labelled analysis → apply/edit → mask/preview/publish →
+anonymous read → support → moderated evidence → follow-up draft/review →
+withdrawal with 404 photo routes.
 
 ## Cost
 
-No paid call was made, so measured spend is **KRW 0**. Estimate at the configured
-list prices ($0.25 input / $2 output per 1M tokens) for ~1 500 input + 600 output
-tokens:
+No paid call was made, so measured spend is **KRW 0**. At `gpt-6.1-terra` list
+prices for ~1 500 input + 600 output tokens:
 
 ```
-1500/1e6 * 0.25 + 600/1e6 * 2 = $0.001575  ≈ $0.0016 ≈ 2 KRW
+1500/1e6 * 1 + 600/1e6 * 5 = $0.0045  ≈ 6 KRW at 1 400 KRW/USD
 ```
 
-A 100-analysis pilot is on the order of a few hundred won. This is an **estimate**,
-not an invoice; image tokens vary by model/detail. `npm run ai:usage` prints
-aggregate counts, tokens and the same estimate.
+This is an estimate, not an invoice. The attempt budget is not a currency cap;
+set a provider-side spending limit for a hard stop.
 
-## Demo and screenshots
+## Submission materials
+
+- **`docs/SUBMISSION.md`** — description, problem/solution, architecture, AI
+  status, privacy, what is simulated, test evidence, limitations, 2–3 minute
+  script, screenshot checklist, unexecuted deployment plan and roadmap.
+- **`docs/DEMO.md`** — runbook, AI walkthrough, full journey, honest failure demos.
+- **`docs/AI.md`** — contract, providers, privacy, guardrails, accounting,
+  cost, smoke test.
+- **`docs/ARCHITECTURE.md`**, **`docs/DEPLOYMENT.md`**, **`docs/TOSS_READINESS.md`**.
+- **`docs/screenshots/`** — five synthetic images, all labelled simulation.
+- **`docs/pr/12…15-*.md`** — PR bodies and addenda.
+
+## Demo
 
 ```bash
 npm ci
-npm run demo:ai     # fresh simulation-mode demo, http://127.0.0.1:3500
+npm run demo:ai     # fresh simulation-mode demo on http://127.0.0.1:3500
 ```
 
-Follow `docs/DEMO.md` §3. Screenshots (synthetic, simulation-labelled) are in
-`docs/screenshots/`:
+Or `npm run dev` (simulation is the default). The automatic equivalent is
+`npm run e2e:demo`.
 
-- `ai-01-input-mobile.png`
-- `ai-02-analysis-mobile.png`
-- `ai-05-draft-preview-mobile.png`
-- `ai-03-draft-mobile.png`
-- `ai-04-analysis-desktop.png`
+## Remaining blockers, ranked by submission impact
 
-Regenerate with `npm run e2e:demo`. They must not be presented as live inference.
-
-## Remaining work before Devpost submission
-
-1. **Authorize and run one live smoke test** with a spending limit; record the
-   sanitized output and measured tokens/cost. Until then the submission must say
-   `LIVE_MODEL_NOT_VERIFIED`.
-2. Choose a **current, non-deprecated vision model** and update the price
-   assumptions from the provider's pricing page.
-3. Have a Korean speaker review the AI prompt, labels, fallback copy and the
-   generated draft style.
-4. Record a 2–3 minute demo video using `npm run demo:ai`; state simulation vs
-   live explicitly.
-5. Decide hosting (Node + `sharp` + `node:sqlite`), TLS, backups and retention
-   operations. None of this is authorized or done.
-6. If judges require live inference, fund a bounded key for the demo window and
-   keep the daily/user/per-report limits at 1.
-7. Optional: a real (non-personal) photo test to measure latency and cost.
-
-## Remaining work before a real Apps in Toss deployment
-
-- App registration, business/open-policy review and a Toss developer account.
-- Toss login/session verification server-side; never trust a client user id.
-- Test multipart upload from the Toss WebView to the HTTPS Node backend.
-- Keep the external-transfer consent UI and the no-AI alternative in the mini app.
-- Preserve provenance labels; never relabel a simulation as AI.
-- Keep navigation to the verified official channel user-initiated.
-- Add a real SDK adapter only from official documentation; the repository
-  currently contains no Toss SDK call.
-- Build and upload an `.ait` bundle in a sandbox workspace, not production.
+1. **Live model unverified.** A submission must say so; one authorized,
+   bounded smoke test would replace `LIVE_MODEL_NOT_VERIFIED` with measured
+   output and cost.
+2. **No hosted public demo.** Deployment is not authorized; the plan in
+   `docs/SUBMISSION.md` is ready but unexecuted.
+3. **Draft PRs only.** #13–#15 are green but unmerged, and #16 still needs
+   creation; this is deliberate policy, not a technical blocker.
+4. **Retention scheduler absent.** Removed rows and queued media need an
+   external cron; `mediaCleanupPending` is unalerted.
+5. **Single-node SQLite and local media.** Fine for a demo, not a pilot.
+6. **Korean copy review.** The AI prompt, labels and fallback language have not
+   been reviewed by a native speaker.
+7. **Toss integration.** Not started: no app registration, credentials, SDK or
+   verified platform claims.
 
 ## Known limitations
 
-- Live provider unverified; default model deprecated; cost estimated only.
-- Guardrails are pattern-based, Korean-centric, and can miss novel phrasing or
-  false-positive.
-- No image PII/OCR/moderation; human redaction remains mandatory.
-- Simulation does not analyse pixels; only the three shipped samples have
+- Guardrails are Korean-centric patterns, not a truth classifier.
+- No image OCR/PII detector; human masking is the control.
+- Simulation analyses no pixels; only the three shipped samples have
   observations.
-- Fallback drafts are the deterministic template, not an analysis.
-- Per-process rate limiting in front of SQL daily limits; single-node SQLite and
-  local filesystem media remain the deployment boundary.
-- Chromium only; Pixel 5 emulation, not a physical device.
-- Published text has no revision flow; retention still needs an external scheduler.
+- Fallback drafts are deterministic templates and cannot be applied.
+- The call-count budget is not a guaranteed currency cap.
+- Chromium only; Pixel 5 emulation and desktop, not physical devices.
+- Published text has no revision flow; withdrawal is the remedy.
+- Password accounts still lack registration, reset, MFA and server-side
+  revocation.

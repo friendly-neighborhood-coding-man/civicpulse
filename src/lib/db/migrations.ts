@@ -430,4 +430,58 @@ export const migrations: Migration[] = [
       `);
     },
   },
+  {
+    version: 11,
+    name: "durable AI provider-call reservations",
+    up(db) {
+      db.exec(`
+        -- Written *before* a provider attempt, inside the same transaction that
+        -- checks the budget. "May I spend?" and "I am spending" become one
+        -- step, so concurrent requests cannot both pass the check. No citizen
+        -- text, prompt, image or provider body is stored here.
+        CREATE TABLE ai_call_reservations (
+          id                TEXT PRIMARY KEY,
+          report_id         TEXT NOT NULL REFERENCES reports(id) ON DELETE CASCADE,
+          owner_id          TEXT NOT NULL REFERENCES users(id),
+          input_fingerprint TEXT NOT NULL,
+          mode              TEXT NOT NULL CHECK (mode IN ('live','mock')),
+          provider          TEXT,
+          model             TEXT,
+          -- 1 only for an external, potentially billable attempt.
+          billable          INTEGER NOT NULL DEFAULT 0 CHECK (billable IN (0,1)),
+          status            TEXT NOT NULL
+                            CHECK (status IN ('pending','settled','failed','abandoned')),
+          failure_code      TEXT,
+          analysis_id       TEXT,
+          started_at        TEXT NOT NULL,
+          settled_at        TEXT
+        );
+
+        -- At most one in-flight attempt for the same report and inputs.
+        CREATE UNIQUE INDEX ai_call_reservations_pending_idx
+          ON ai_call_reservations(report_id, input_fingerprint)
+          WHERE status = 'pending';
+        CREATE INDEX ai_call_reservations_billable_idx
+          ON ai_call_reservations(billable, started_at);
+        CREATE INDEX ai_call_reservations_report_idx
+          ON ai_call_reservations(report_id, started_at DESC);
+
+        -- Backfill so an upgraded database keeps its attempt counts. Failed
+        -- live attempts from the old scheme were stored as mode = 'fallback'
+        -- with no external-transfer flag, so they cannot be reconstructed;
+        -- from this migration on, the reservation records every attempt.
+        INSERT INTO ai_call_reservations (
+          id, report_id, owner_id, input_fingerprint, mode, provider, model,
+          billable, status, failure_code, analysis_id, started_at, settled_at
+        )
+        SELECT 'res-' || id, report_id, owner_id, input_fingerprint,
+               CASE WHEN mode = 'live' THEN 'live' ELSE 'mock' END,
+               provider, model,
+               CASE WHEN mode = 'live' THEN 1 ELSE 0 END,
+               CASE WHEN status = 'completed' THEN 'settled' ELSE 'failed' END,
+               failure_code, id, created_at, created_at
+          FROM report_analyses;
+      `);
+    },
+  },
 ];
