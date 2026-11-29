@@ -181,6 +181,11 @@ describe("analysis domain", () => {
       .prepare("SELECT COUNT(*) AS count FROM report_analyses WHERE report_id = ?")
       .get(report.id) as { count: number };
     expect(rows.count).toBe(0);
+    // A refused consent must not even reserve a billable attempt.
+    const reservations = db
+      .prepare("SELECT COUNT(*) AS count FROM ai_call_reservations")
+      .get() as { count: number };
+    expect(reservations.count).toBe(0);
     db.close();
   });
 

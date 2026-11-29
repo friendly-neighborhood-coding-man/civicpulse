@@ -25,7 +25,7 @@ import {
 } from "../ai/schema.ts";
 import { PROMPT_VERSION } from "../ai/prompt.ts";
 import type { Db } from "../db/connection.ts";
-import { one, run } from "../db/query.ts";
+import { one, run, transaction } from "../db/query.ts";
 import { internalId } from "../ids.ts";
 import { REPORT_CATEGORY_IDS, type ReportCategoryId } from "./areas.ts";
 import {
@@ -361,6 +361,161 @@ function rateLimited(message: string): ApiError {
 }
 
 /**
+ * A reservation is written before a provider call, inside the transaction that
+ * checks the budget. It stores only identifiers, provider/model names and
+ * timestamps — never prompt text, an image, a fingerprint of personal data or a
+ * provider error body.
+ *
+ * Crash recovery: a pending row older than twice the maximum request timeout is
+ * marked `abandoned` by the next attempt so a report cannot stay locked forever.
+ * Abandoned rows keep `billable = 1`, so a crash errs toward under-spending.
+ */
+const RESERVATION_STALE_MS = 2 * 60_000;
+
+type Reservation = { id: string };
+
+function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Error && error.message.includes("UNIQUE constraint failed");
+}
+
+/** Provider attempts for one report: reservations plus legacy unlinked rows. */
+function attemptCount(db: Db, reportId: string): number {
+  const row = one<{ count: number }>(
+    db,
+    `SELECT
+       (SELECT COUNT(*) FROM ai_call_reservations WHERE report_id = ?) +
+       (SELECT COUNT(*) FROM report_analyses ra
+         WHERE ra.report_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM ai_call_reservations r WHERE r.analysis_id = ra.id
+           )) AS count`,
+    [reportId, reportId],
+  );
+  return row?.count ?? 0;
+}
+
+function assertAttemptAllowed(db: Db, reportId: string): void {
+  if (attemptCount(db, reportId) >= getAiPerReportLimit()) {
+    throw rateLimited(
+      `이 제보에서는 AI 분석을 ${getAiPerReportLimit()}회까지 사용할 수 있습니다. 직접 초안을 수정해 주세요.`,
+    );
+  }
+}
+
+/**
+ * Atomically check the per-report and live budgets and reserve this attempt.
+ * The synchronous transaction means two requests for different inputs cannot
+ * interleave between "check" and "reserve"; a partial unique index means two
+ * requests for the same inputs cannot both reach the provider.
+ */
+function reserveProviderCall(
+  db: Db,
+  input: {
+    report: ReportRow;
+    actor: PublicUser;
+    fingerprint: string;
+    provider: AnalysisProvider;
+    now: Date;
+  },
+): Reservation {
+  return transaction(db, () => {
+    run(
+      db,
+      `UPDATE ai_call_reservations
+          SET status = 'abandoned', settled_at = ?
+        WHERE status = 'pending' AND started_at < ?`,
+      [
+        input.now.toISOString(),
+        new Date(input.now.getTime() - RESERVATION_STALE_MS).toISOString(),
+      ],
+    );
+
+    assertAttemptAllowed(db, input.report.id);
+
+    const billable = input.provider.mode === "live";
+    if (billable) {
+      const since = new Date(input.now.getTime() - 24 * 60 * 60_000).toISOString();
+      const userCount = one<{ count: number }>(
+        db,
+        `SELECT COUNT(*) AS count FROM ai_call_reservations
+          WHERE billable = 1 AND owner_id = ? AND started_at > ?`,
+        [input.actor.id, since],
+      );
+      if ((userCount?.count ?? 0) >= getAiUserDailyLimit()) {
+        throw rateLimited(
+          "오늘 사용할 수 있는 AI 분석 횟수를 모두 사용했습니다. 내일 다시 시도하거나 직접 초안을 수정해 주세요.",
+        );
+      }
+      const globalCount = one<{ count: number }>(
+        db,
+        `SELECT COUNT(*) AS count FROM ai_call_reservations
+          WHERE billable = 1 AND started_at > ?`,
+        [since],
+      );
+      if ((globalCount?.count ?? 0) >= getAiGlobalDailyLimit()) {
+        throw rateLimited(
+          "지금은 AI 분석 요청이 많아 사용할 수 없습니다. 직접 초안을 수정해 주세요.",
+        );
+      }
+    }
+
+    const id = internalId("air");
+    try {
+      run(
+        db,
+        `INSERT INTO ai_call_reservations (
+           id, report_id, owner_id, input_fingerprint, mode, provider, model,
+           billable, status, started_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+        [
+          id,
+          input.report.id,
+          input.actor.id,
+          input.fingerprint,
+          input.provider.mode,
+          input.provider.provider,
+          input.provider.model,
+          billable ? 1 : 0,
+          input.now.toISOString(),
+        ],
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ApiError(
+          409,
+          "CONFLICT",
+          "같은 사진과 설명을 이미 분석하고 있습니다. 잠시 후 새로고침해 주세요.",
+          { reason: "ANALYSIS_IN_PROGRESS" },
+        );
+      }
+      throw error;
+    }
+    return { id };
+  });
+}
+
+function settleReservation(
+  db: Db,
+  id: string,
+  status: "settled" | "failed",
+  input: { failureCode?: FailureCode | null; analysisId?: string | null; now: Date },
+): void {
+  run(
+    db,
+    `UPDATE ai_call_reservations
+        SET status = ?, failure_code = ?, analysis_id = ?, settled_at = ?
+      WHERE id = ? AND status = 'pending'`,
+    [
+      status,
+      input.failureCode ?? null,
+      input.analysisId ?? null,
+      input.now.toISOString(),
+      id,
+    ],
+  );
+}
+
+/**
  * Analyse one private draft. The caller must own it and it must still be a
  * draft: nothing after publication is rewritten by the assistant.
  */
@@ -422,17 +577,6 @@ export async function requestAnalysis(
     if (view) return { analysis: view, reused: true };
   }
 
-  const attempts = one<{ count: number }>(
-    db,
-    "SELECT COUNT(*) AS count FROM report_analyses WHERE report_id = ?",
-    [report.id],
-  );
-  if ((attempts?.count ?? 0) >= getAiPerReportLimit()) {
-    throw rateLimited(
-      `이 제보에서는 AI 분석을 ${getAiPerReportLimit()}회까지 사용할 수 있습니다. 직접 초안을 수정해 주세요.`,
-    );
-  }
-
   let sourceSha256 = sha256(working.storage_key);
   const original = getMediaByRole(db, report.id, "original");
   if (original) {
@@ -444,6 +588,7 @@ export async function requestAnalysis(
   }
 
   if (!provider) {
+    assertAttemptAllowed(db, report.id);
     const result = fallbackResult(report);
     return {
       reused: false,
@@ -477,34 +622,8 @@ export async function requestAnalysis(
     throw new ApiError(
       400,
       "BAD_REQUEST",
-      "사진을 외부 AI 서비스로 전송하려면 먼저 동의해 주세요.",
+      "사진에 식별 가능한 내용이 있을 수 있습니다. 외부 AI 서비스로 전송하려면 동의해 주세요.",
     );
-  }
-
-  if (provider.mode === "live") {
-    const since = new Date(now.getTime() - 24 * 60 * 60_000).toISOString();
-    const userCount = one<{ count: number }>(
-      db,
-      `SELECT COUNT(*) AS count FROM report_analyses
-        WHERE mode = 'live' AND owner_id = ? AND created_at > ?`,
-      [actor.id, since],
-    );
-    if ((userCount?.count ?? 0) >= getAiUserDailyLimit()) {
-      throw rateLimited(
-        "오늘 사용할 수 있는 AI 분석 횟수를 모두 사용했습니다. 내일 다시 시도하거나 직접 초안을 수정해 주세요.",
-      );
-    }
-    const globalCount = one<{ count: number }>(
-      db,
-      `SELECT COUNT(*) AS count FROM report_analyses
-        WHERE mode = 'live' AND created_at > ?`,
-      [since],
-    );
-    if ((globalCount?.count ?? 0) >= getAiGlobalDailyLimit()) {
-      throw rateLimited(
-        "지금은 AI 분석 요청이 많아 사용할 수 없습니다. 직접 초안을 수정해 주세요.",
-      );
-    }
   }
 
   const fallback = (code: FailureCode, rules: string[] = [], removed = 0) => {
@@ -548,6 +667,13 @@ export async function requestAnalysis(
     return fallback("provider_error");
   }
 
+  const reservation = reserveProviderCall(db, {
+    report,
+    actor,
+    fingerprint,
+    provider,
+    now,
+  });
   const startedAt = Date.now();
   let response;
   try {
@@ -573,7 +699,13 @@ export async function requestAnalysis(
           : "provider_error";
     // Never log citizen text, the image or a provider error body.
     console.warn("[ai] provider call failed", { report: report.public_id, code });
-    return fallback(code);
+    const view = fallback(code);
+    settleReservation(db, reservation.id, "failed", {
+      failureCode: code,
+      analysisId: view.analysis.id,
+      now,
+    });
+    return view;
   }
   const latencyMs = Date.now() - startedAt;
 
@@ -583,7 +715,13 @@ export async function requestAnalysis(
       report: report.public_id,
       issues: parsed.error.issues.length,
     });
-    return fallback("schema_invalid");
+    const view = fallback("schema_invalid");
+    settleReservation(db, reservation.id, "failed", {
+      failureCode: "schema_invalid",
+      analysisId: view.analysis.id,
+      now,
+    });
+    return view;
   }
 
   const checked = applyGuardrails(parsed.data, citizenText);
@@ -592,13 +730,23 @@ export async function requestAnalysis(
       report: report.public_id,
       rules: checked.report.rules,
     });
-    return fallback("guardrail_rejected", checked.report.rules, checked.report.removedItems);
+    const view = fallback(
+      "guardrail_rejected",
+      checked.report.rules,
+      checked.report.removedItems,
+    );
+    settleReservation(db, reservation.id, "failed", {
+      failureCode: "guardrail_rejected",
+      analysisId: view.analysis.id,
+      now,
+    });
+    return view;
   }
 
   const result = checked.result;
-  return {
-    reused: false,
-    analysis: persistAnalysis(db, {
+  let analysis: AnalysisView;
+  try {
+    analysis = persistAnalysis(db, {
       report,
       actor,
       status: "completed",
@@ -622,8 +770,13 @@ export async function requestAnalysis(
       inputTokens: response.usage.inputTokens,
       outputTokens: response.usage.outputTokens,
       now,
-    }),
-  };
+    });
+  } catch (error) {
+    settleReservation(db, reservation.id, "failed", { failureCode: "provider_error", now });
+    throw error;
+  }
+  settleReservation(db, reservation.id, "settled", { analysisId: analysis.id, now });
+  return { reused: false, analysis };
 }
 
 /**
@@ -717,11 +870,11 @@ export function applyAnalysis(
   return toOwnerReport(updated, getMediaByRole(db, report.id, "working"));
 }
 
-/** Count live (external, paid) calls in a window; used by health and tests. */
+/** Count potentially billable attempts in a window; used by health and tests. */
 export function countLiveAnalysesSince(db: Db, since: Date): number {
   const row = one<{ count: number }>(
     db,
-    "SELECT COUNT(*) AS count FROM report_analyses WHERE mode = 'live' AND created_at > ?",
+    "SELECT COUNT(*) AS count FROM ai_call_reservations WHERE billable = 1 AND started_at > ?",
     [since.toISOString()],
   );
   return row?.count ?? 0;

@@ -14,6 +14,8 @@ import { getPriceAssumptions } from "../src/lib/ai/config.ts";
 import { getDb } from "../src/lib/db/connection.ts";
 import { all } from "../src/lib/db/query.ts";
 
+type AttemptRow = { status: string; count: number; billable: number };
+
 type ModeRow = {
   mode: string;
   count: number;
@@ -37,6 +39,16 @@ const modes = all<ModeRow>(
     ORDER BY mode`,
 );
 
+// Billable attempts live in the reservation table: a call that timed out or
+// returned an unusable response has no 'live' analysis row but still counts.
+const attempts = all<AttemptRow>(
+  db,
+  `SELECT status, COUNT(*) AS count, SUM(billable) AS billable
+     FROM ai_call_reservations
+    GROUP BY status
+    ORDER BY status`,
+);
+
 const prices = getPriceAssumptions();
 let inputTokens = 0;
 let outputTokens = 0;
@@ -46,6 +58,7 @@ for (const row of modes) {
   outputTokens += row.output_tokens ?? 0;
   if (row.mode === "live") liveCalls += row.count;
 }
+const billableAttempts = attempts.reduce((sum, row) => sum + (row.billable ?? 0), 0);
 
 const estimateUsd =
   (inputTokens / 1_000_000) * prices.inputPerMTokUsd +
@@ -64,14 +77,19 @@ console.log(
         avgLatencyMs:
           row.avg_latency_ms === null ? null : Math.round(row.avg_latency_ms),
       })),
-      totals: { liveCalls, inputTokens, outputTokens },
+      totals: { liveCalls, billableAttempts, inputTokens, outputTokens },
+      attempts: attempts.map((row) => ({
+        status: row.status,
+        attempts: row.count,
+        billable: row.billable ?? 0,
+      })),
       estimate: {
         kind: "estimate-from-configured-prices-not-billing",
         usd: Number(estimateUsd.toFixed(6)),
         prices,
       },
       note:
-        "Simulation and fallback rows cost nothing. Token fields are null when the provider did not report usage.",
+        "billableAttempts counts every external attempt, including ones whose response was unusable. Token fields are null when the provider did not report usage.",
     },
     null,
     2,

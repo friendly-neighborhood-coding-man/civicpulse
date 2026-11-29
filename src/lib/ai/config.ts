@@ -6,12 +6,12 @@
  * the provider adapter and is never returned by any function here.
  */
 
-// Vision + Structured Outputs + Responses API, confirmed on the official model
-// page (developers.openai.com/api/docs/models/gpt-5-mini, 2026-11-27). The
-// page marks this snapshot deprecated and suggests a newer model, so an
-// operator should set CIVICPULSE_AI_MODEL to their current choice before a
-// paid run. No newer or unverified model id is assumed here.
-export const DEFAULT_OPENAI_MODEL = "gpt-5-mini";
+// Image input + Structured Outputs + Responses API, confirmed on the official
+// model page (developers.openai.com/api/docs/models/gpt-6.1-terra, 2026-11-28).
+// It is a current model, unlike the deprecated gpt-5-mini snapshot used before.
+// Operators may override it with CIVICPULSE_AI_MODEL after re-checking
+// capabilities and prices.
+export const DEFAULT_OPENAI_MODEL = "gpt-6.1-terra";
 export const DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1";
 
 export type ReasoningEffort = "none" | "low" | "medium" | "off";
@@ -54,12 +54,16 @@ export function getOpenAiBaseUrl(): string {
 }
 
 /**
- * Omitted by default: a reasoning parameter sent to a non-reasoning model is an
- * error, so an operator must opt in after choosing a reasoning-capable model.
+ * `gpt-6.1-terra` supports none/low/medium/high/xhigh/max and defaults to
+ * medium. This app sends `low` to keep latency and output tokens bounded; set
+ * `CIVICPULSE_AI_REASONING_EFFORT=off` to omit the parameter entirely (required
+ * for a non-reasoning model override).
  */
 export function getReasoningEffort(): ReasoningEffort {
   const value = process.env.CIVICPULSE_AI_REASONING_EFFORT;
-  return value === "none" || value === "low" || value === "medium" ? value : "off";
+  if (value === "off") return "off";
+  if (value === "none" || value === "low" || value === "medium") return value;
+  return "low";
 }
 
 export function getAiTimeoutMs(): number {
@@ -95,12 +99,12 @@ export function getPriceAssumptions(): { inputPerMTokUsd: number; outputPerMTokU
   const input = Number.parseFloat(process.env.CIVICPULSE_AI_PRICE_INPUT_PER_MTOK ?? "");
   const output = Number.parseFloat(process.env.CIVICPULSE_AI_PRICE_OUTPUT_PER_MTOK ?? "");
   return {
-    // gpt-5-mini list prices from the official model page (2026-11-27).
-    // ESTIMATES only: not billing data. Operators must re-check the pricing
-    // page and may override both values by environment variable.
-    inputPerMTokUsd: Number.isFinite(input) && input >= 0 ? input : 0.25,
-    outputPerMTokUsd: Number.isFinite(output) && output >= 0 ? output : 2,
-    checkedAt: "2026-11-27",
+    // gpt-6.1-terra list prices from the official model page (2026-11-28):
+    // $1 input / $5 output per 1M tokens. ESTIMATES only, not billing data.
+    // Operators must re-check the pricing page and may override both values.
+    inputPerMTokUsd: Number.isFinite(input) && input >= 0 ? input : 1,
+    outputPerMTokUsd: Number.isFinite(output) && output >= 0 ? output : 5,
+    checkedAt: "2026-11-28",
   };
 }
 
