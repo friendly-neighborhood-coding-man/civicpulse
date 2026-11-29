@@ -231,7 +231,7 @@ export function getAppliedAnalysis(
 }
 
 /** Deterministic draft used when no model result is usable. */
-function fallbackResult(report: ReportRow, code: FailureCode): AnalysisResult {
+function fallbackResult(report: ReportRow): AnalysisResult {
   const category: ReportCategoryId = isCategory(report.category) ? report.category : "other";
   const assistant = generateDraft({
     userDescription: report.user_description,
@@ -251,10 +251,11 @@ function fallbackResult(report: ReportRow, code: FailureCode): AnalysisResult {
     observations: [],
     interpretations: [],
     safetyConcerns: [],
+    // The failure reason is shown once, in the fallback notice. Repeating it in
+    // this list would read as two separate problems.
     uncertainties: [
-      FAILURE_LABEL[code],
       "사진에서 확인된 내용은 정리되지 않았습니다. 초안은 시민이 쓴 설명만으로 만들었습니다.",
-    ].slice(0, ANALYSIS_LIMITS.maxUncertainties),
+    ],
     missingEvidence: assistant.missingEvidence
       .slice(0, ANALYSIS_LIMITS.maxMissingEvidence)
       .map((item) => item.slice(0, ANALYSIS_LIMITS.maxItemLength)),
@@ -443,7 +444,7 @@ export async function requestAnalysis(
   }
 
   if (!provider) {
-    const result = fallbackResult(report, "missing_credentials");
+    const result = fallbackResult(report);
     return {
       reused: false,
       analysis: persistAnalysis(db, {
@@ -507,7 +508,7 @@ export async function requestAnalysis(
   }
 
   const fallback = (code: FailureCode, rules: string[] = [], removed = 0) => {
-    const result = fallbackResult(report, code);
+    const result = fallbackResult(report);
     return {
       reused: false,
       analysis: persistAnalysis(db, {
